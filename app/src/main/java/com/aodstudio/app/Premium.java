@@ -40,7 +40,7 @@ public class Premium {
   void toggle(String key,String label){Switch sw=new Switch(this);sw.setText(label);sw.setChecked(p.getBoolean(key,false));sw.setPadding(dp(this,16),dp(this,13),dp(this,16),dp(this,13));sw.setTextColor(0xfff0f2f6);sw.setBackground(bg(this,0xff1d232d,18));addCard(sw);sw.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(key,on).apply());}
   public void onCreate(Bundle state){super.onCreate(state);p=prefs(this);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(0xff111318);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(this,24),dp(this,20),dp(this,24),dp(this,32));root.setBackgroundColor(0xff111318);scroll.addView(root);setContentView(scroll);
    scroll.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(in.left,in.top,in.right,in.bottom);}return i;});scroll.requestApplyInsets();
-   label("Galaxy tools",32);label("V8.7  •  Edge Panel 2",16);
+   label("Galaxy tools",32);label("V9.2  •  Adaptive Edge",16);
    section("LIVE STATUS");toggle("now","Live status");choice("liveStyle","Live status style",new String[]{"Dynamic Island","Now Bar"},0);choice("barPos","Now Bar position",new String[]{"Top","Middle","Bottom"},0);choice("barSize","Live status size",new String[]{"Compact","Regular"},0);
    choice("islandAlign","Island alignment",new String[]{"Camera line (experimental)","Below status bar"},0);
    choice("islandProfile","Island size",new String[]{"Micro","Compact","Regular"},1);
@@ -48,7 +48,7 @@ public class Premium {
    label("0 = highest allowed position; increase to move down. Changes apply on slider release while tools are running.",13);
    button("Apply alignment / restart tools",()->{if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Allow appear on top first",Toast.LENGTH_SHORT).show();return;}p.edit().putBoolean("running",true).apply();startForegroundService(new Intent(this,Overlay.class).setAction("APPLY"));});
    label("Camera alignment depends on the phone's system bar. If clipped or not tappable, choose Below status bar.",13);toggle("islandIdle","Show tiny Island when idle");label("Live events shrink after 3 seconds. Idle stays hidden unless tiny Island is enabled. Tap to expand; auto collapse after 5.5 seconds.",14);
-   section("EDGE PANEL 2");toggle("edge","Edge Panel");choice("edgeSide","Handle side",new String[]{"Right","Left"},0);choice("edgeSize","Handle size",new String[]{"Small","Regular","Large"},0);choice("edgeOpacity","Panel appearance",new String[]{"Solid","Soft translucent"},0);choice("edgeHandleAlpha","Handle visibility",new String[]{"Subtle","Balanced","Bright"},1);choice("edgeLayout","Panel layout",new String[]{"Icons + labels","Compact icons"},0);
+   section("EDGE PANEL 2");toggle("edge","Edge Panel");choice("edgeSide","Handle side",new String[]{"Right","Left"},0);choice("edgeSize","Handle size",new String[]{"Small","Regular","Large"},0);choice("edgeOpacity","Panel appearance",new String[]{"Solid","Soft translucent"},0);choice("edgeHandleAlpha","Handle visibility",new String[]{"Subtle","Balanced","Bright"},1);choice("edgeFade","Auto-dim handle",new String[]{"After 3 seconds","After 5 seconds","After 10 seconds","Off"},0);choice("edgeIdleAlpha","Idle transparency",new String[]{"Light • 35% visible","Minimal • 20% visible","Ultra subtle • 12% visible"},1);choice("edgeLayout","Panel layout",new String[]{"Icons + labels","Compact icons"},0);
    toggle("edgeRecent","Show last launched favorites");toggle("edgeTools","Show quick tools");toggle("edgeHaptic","Haptic feedback");button("Choose Edge Panel apps",()->choose());button("Reorder favorite apps",()->reorder());button("Reset handle position",()->{p.edit().putInt("edgePosition",50).apply();Toast.makeText(this,"Position reset. Apply tools to update.",Toast.LENGTH_SHORT).show();});
    label("Drag handle up or down to move. Swipe inward or tap to open; swipe outward or tap outside to close.",13);
    section("CHARGING");toggle("charge","Charging animation");choice("chargeStyle","Animation color",new String[]{"Mint","Glacier blue","Lavender"},0);
@@ -79,13 +79,13 @@ public class Premium {
   WindowManager.LayoutParams params(int width,int height,int gravity,int extra){WindowManager.LayoutParams w=new WindowManager.LayoutParams(width,height,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|extra,PixelFormat.TRANSLUCENT);w.gravity=gravity;return w;}
   boolean add(View v,WindowManager.LayoutParams w){try{wm.addView(v,w);return true;}catch(RuntimeException e){return false;}}
   void remove(View v){if(v!=null)try{wm.removeView(v);}catch(RuntimeException ignored){}}
-  void closePanel(){if(panel!=null)panel.animate().cancel();remove(panel);panel=null;edgePanelParams=null;panelClosing=false;edgeIme=0;}
+  void closePanel(){if(panel!=null)panel.animate().cancel();remove(panel);panel=null;edgePanelParams=null;panelClosing=false;edgeIme=0;scheduleEdgeFade();}
   void dismissPanel(){if(panel==null||panelClosing)return;View old=panel;panelClosing=true;old.animate().cancel();old.animate().alpha(0f).translationX(dp(this,22)*(side()==Gravity.LEFT?-1:1)).setDuration(140).withEndAction(()->{if(panel==old)closePanel();}).start();}
   void removeAnimation(){remove(animation);animation=null;}
-  void clear(){remove(handle);handle=null;closePanel();clearBar();removeAnimation();}
+  void clear(){removeEdgeHandle();closePanel();clearBar();removeAnimation();}
   void clearBar(){h.removeCallbacks(collapseIsland);remove(bar);bar=null;lastBar="";islandExpanded=false;islandMini=false;islandEvent="";islandMain=null;islandDetail=null;islandRight=null;islandHeader=null;islandGap=null;islandParams=null;}
   void refresh(){int b=battery(this);if(b!=lastBattery){lastBattery=b;Widget.refresh(this);}if(!Settings.canDrawOverlays(this)||!unlocked(this)){clear();return;}
-   if(p.getBoolean("edge",false)&&p.getBoolean("running",false)){if(handle==null)showHandle();else updateEdgePlacement();}else{remove(handle);handle=null;closePanel();}
+   if(p.getBoolean("edge",false)&&p.getBoolean("running",false)){if(handle==null)showHandle();else updateEdgePlacement();}else{removeEdgeHandle();closePanel();}
    String value="",event="";boolean island=p.getInt("liveStyle",0)==0;
    if(p.getBoolean("now",false)&&p.getBoolean("running",false)){if(charging(this)){event="charge";value="⚡  Charging · "+batteryText(this);}else if(musicActive(this)){event="audio";value="♫  Music playing";}else if(island&&p.getBoolean("islandIdle",false)){event="idle";value="Battery · "+batteryText(this);}}
    if(value.isEmpty()){if(bar!=null)clearBar();}else if(bar==null||island!=(islandMain!=null)){clearBar();lastBar=value;if(island){islandEvent=event;showIsland(value);if(bar!=null){if("idle".equals(event))setIslandExpanded(false);else h.postDelayed(collapseIsland,3000);}}else showBar(value);}else if(island){boolean changed=!event.equals(islandEvent);islandEvent=event;lastBar=value;if(changed){if("idle".equals(event))setIslandExpanded(false);else showIslandBrief();}else{updateIslandLabel();if(islandExpanded&&islandDetail!=null)islandDetail.setText(islandDetails());}}else if(!value.equals(lastBar)){clearBar();lastBar=value;showBar(value);}
@@ -100,15 +100,20 @@ public class Premium {
    if(panel!=null&&edgePanelParams!=null&&!panelClosing){int usable=Math.max(dp(this,120),safeHeight()-edgeIme);int height=Math.min(dp(this,440),Math.max(dp(this,120),usable-dp(this,24)));height=Math.min(height,edgeDesiredHeight);int y=Math.max(0,Math.min(usable-height,handleY()+edgeHeight()/2-height/2));if(edgePanelParams.y!=y||edgePanelParams.height!=height){edgePanelParams.y=y;edgePanelParams.height=height;try{wm.updateViewLayout(panel,edgePanelParams);}catch(RuntimeException ignored){}}}
   }
   void haptic(View v){if(p.getBoolean("edgeHaptic",false))v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);}
+  boolean edgeTouching;
+  final Runnable edgeFadeTask=()->{if(handle!=null&&panel==null&&!edgeTouching&&p.getInt("edgeFade",0)!=3){handle.animate().cancel();float a=new float[]{.35f,.20f,.12f}[Math.max(0,Math.min(2,p.getInt("edgeIdleAlpha",1)))];handle.animate().alpha(a).setDuration(420).start();}};
+  void wakeEdge(){h.removeCallbacks(edgeFadeTask);if(handle!=null){handle.animate().cancel();handle.animate().alpha(1f).setDuration(110).start();}}
+  void scheduleEdgeFade(){h.removeCallbacks(edgeFadeTask);if(handle==null||panel!=null||edgeTouching)return;int mode=Math.max(0,Math.min(3,p.getInt("edgeFade",0)));if(mode!=3)h.postDelayed(edgeFadeTask,new long[]{3000,5000,10000,0}[mode]);else wakeEdge();}
+  void removeEdgeHandle(){h.removeCallbacks(edgeFadeTask);edgeTouching=false;if(handle!=null)handle.animate().cancel();remove(handle);handle=null;edgeHandleParams=null;}
   void showHandle(){
    View v=new View(this);int alpha=new int[]{0x77,0xaa,0xee}[Math.max(0,Math.min(2,p.getInt("edgeHandleAlpha",1)))];v.setBackground(bg(this,(alpha<<24)|0x9ab7df,8));v.setContentDescription("Open or move Edge Panel");
    final float[] down={0,0};final int[] base={0};final boolean[] drag={false};final int slop=dp(this,10);
    v.setOnTouchListener((w,e)->{switch(e.getActionMasked()){
-    case MotionEvent.ACTION_DOWN:down[0]=e.getRawX();down[1]=e.getRawY();base[0]=handleY();drag[0]=false;return true;
+    case MotionEvent.ACTION_DOWN:edgeTouching=true;wakeEdge();down[0]=e.getRawX();down[1]=e.getRawY();base[0]=handleY();drag[0]=false;return true;
     case MotionEvent.ACTION_MOVE:float dx=e.getRawX()-down[0],dy=e.getRawY()-down[1];if(!drag[0]&&Math.abs(dy)>slop&&Math.abs(dy)>Math.abs(dx)*1.4f){drag[0]=true;closePanel();haptic(v);}if(drag[0]){int range=Math.max(1,safeHeight()-edgeHeight());int y=Math.max(0,Math.min(range,base[0]+Math.round(dy)));p.edit().putInt("edgePosition",Math.round(y*100f/range)).apply();updateEdgePlacement();}return true;
-    case MotionEvent.ACTION_UP:if(!drag[0]){float x=e.getRawX()-down[0],y=e.getRawY()-down[1];boolean inward=side()==Gravity.LEFT?x>slop:x< -slop;if(inward||Math.abs(x)<slop&&Math.abs(y)<slop){haptic(v);if(panel!=null)dismissPanel();else showPanel();}}return true;
-    case MotionEvent.ACTION_CANCEL:return true;default:return true;}});
-   edgeHandleParams=params(dp(this,new int[]{7,10,13}[Math.max(0,Math.min(2,p.getInt("edgeSize",0)))]),edgeHeight(),side()|Gravity.TOP,0);edgeHandleParams.x=dp(this,2);edgeHandleParams.y=handleY();if(add(v,edgeHandleParams))handle=v;
+    case MotionEvent.ACTION_UP:edgeTouching=false;if(!drag[0]){float x=e.getRawX()-down[0],y=e.getRawY()-down[1];boolean inward=side()==Gravity.LEFT?x>slop:x< -slop;if(inward||Math.abs(x)<slop&&Math.abs(y)<slop){haptic(v);if(panel!=null)dismissPanel();else showPanel();}}scheduleEdgeFade();return true;
+    case MotionEvent.ACTION_CANCEL:edgeTouching=false;scheduleEdgeFade();return true;default:return true;}});
+   edgeHandleParams=params(dp(this,new int[]{7,10,13}[Math.max(0,Math.min(2,p.getInt("edgeSize",0)))]),edgeHeight(),side()|Gravity.TOP,0);edgeHandleParams.x=dp(this,2);edgeHandleParams.y=handleY();if(add(v,edgeHandleParams)){handle=v;scheduleEdgeFade();}
   }
   int edgeDesiredHeight;
   class EdgeCard extends LinearLayout{
@@ -136,7 +141,7 @@ public class Premium {
    TextView edit=edgeLabel("Edit  ·  ⚙");edit.setContentDescription("Edit Edge Panel settings");box.addView(edit,new LinearLayout.LayoutParams(-1,dp(this,28)));edit.setOnClickListener(v->{closePanel();openSettings();});
    edgeDesiredHeight=dp(this,Math.max(145,Math.min(440,rows+78+(tools?42:0))));edgePanelParams=params(dp(this,compact?(tools?120:88):144),Math.min(edgeDesiredHeight,Math.max(dp(this,120),safeHeight()-dp(this,24))),side()|Gravity.TOP,WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH);edgePanelParams.x=dp(this,18);edgePanelParams.y=Math.max(0,Math.min(safeHeight()-edgePanelParams.height,handleY()+edgeHeight()/2-edgePanelParams.height/2));
    box.setOnApplyWindowInsetsListener((v,insets)->{if(Build.VERSION.SDK_INT>=30){int next=insets.getInsets(WindowInsets.Type.ime()).bottom;if(next!=edgeIme){edgeIme=next;h.post(()->updateEdgePlacement());}}return insets;});
-   if(add(box,edgePanelParams)){panel=box;box.requestApplyInsets();box.setAlpha(0f);box.setTranslationX(dp(this,22)*(side()==Gravity.LEFT?-1:1));box.animate().alpha(1f).translationX(0).setDuration(200).start();}else edgePanelParams=null;
+   if(add(box,edgePanelParams)){panel=box;wakeEdge();box.requestApplyInsets();box.setAlpha(0f);box.setTranslationX(dp(this,22)*(side()==Gravity.LEFT?-1:1));box.animate().alpha(1f).translationX(0).setDuration(200).start();}else edgePanelParams=null;
   }
   void openSettings(){try{startActivity(new Intent(this,Screen.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException ignored){}}
   void showBar(String value){TextView t=text(this,value,14);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);t.setPadding(dp(this,18),0,dp(this,18),0);t.setBackground(bg(this,0xf0222933,30));t.setOnClickListener(v->{if(unlocked(this))openSettings();});int pos=p.getInt("barPos",0),size=p.getInt("barSize",0);WindowManager.LayoutParams lp=params(Math.min(dp(this,size==0?170:224),getResources().getDisplayMetrics().widthPixels-dp(this,40)),dp(this,size==0?34:42),(pos==0?Gravity.TOP:pos==1?Gravity.CENTER_VERTICAL:Gravity.BOTTOM)|Gravity.CENTER_HORIZONTAL,0);lp.y=dp(this,pos==0?8:pos==1?0:96);if(add(t,lp))bar=t;}
