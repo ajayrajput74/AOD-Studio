@@ -5,14 +5,10 @@ import android.content.*;
 import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
-import android.media.MediaMetadata;
-import android.media.session.MediaController;
-import android.media.session.MediaSessionManager;
-import android.media.session.PlaybackState;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
-import android.service.notification.*;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
@@ -25,19 +21,10 @@ public class Premium {
  static boolean charging(Context c){Intent i=c.registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));return i!=null&&i.getIntExtra(BatteryManager.EXTRA_PLUGGED,0)!=0;}
  static String batteryText(Context c){int b=battery(c);return b>=0&&b<=100?b+"%":"--";}
  static boolean unlocked(Context c){return c.getSystemService(PowerManager.class).isInteractive()&&!c.getSystemService(KeyguardManager.class).isKeyguardLocked();}
- static MediaController media(Context c){
-  try{List<MediaController> list=c.getSystemService(MediaSessionManager.class).getActiveSessions(new ComponentName(c,Listener.class));MediaController paused=null;
-   for(MediaController m:list){PlaybackState s=m.getPlaybackState();if(s==null)continue;if(s.getState()==PlaybackState.STATE_PLAYING)return m;if(s.getState()==PlaybackState.STATE_PAUSED&&paused==null)paused=m;}return paused;
-  }catch(RuntimeException e){return null;}
- }
- static boolean playing(MediaController m){return m!=null&&m.getPlaybackState()!=null&&m.getPlaybackState().getState()==PlaybackState.STATE_PLAYING;}
- static String track(MediaController m){MediaMetadata md=m==null?null:m.getMetadata();String t=md==null?null:md.getString(MediaMetadata.METADATA_KEY_TITLE);return t==null||t.trim().isEmpty()?"Music":t;}
- static String aodLabel(Context c){if(!prefs(c).getBoolean("now",false))return "";if(charging(c))return "Charging  •  "+batteryText(c);return playing(media(c))?"Music playing":"";}
+ static boolean musicActive(Context c){AudioManager a=c.getSystemService(AudioManager.class);return a!=null&&a.isMusicActive();}
+ static String aodLabel(Context c){if(!prefs(c).getBoolean("now",false))return "";if(charging(c))return "Charging  •  "+batteryText(c);return musicActive(c)?"Music playing":"";}
  static List<ResolveInfo> apps(Context c){Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);List<ResolveInfo> l=c.getPackageManager().queryIntentActivities(i,0);Collections.sort(l,new ResolveInfo.DisplayNameComparator(c.getPackageManager()));return l;}
  static TextView text(Context c,String s,int size){TextView t=new TextView(c);t.setText(s);t.setTextSize(size);t.setTextColor(0xfff1f4fa);t.setGravity(Gravity.CENTER);return t;}
- public static class Listener extends NotificationListenerService {
-  public void onListenerConnected(){super.onListenerConnected(); }
- }
  public static class Screen extends Activity {
   LinearLayout root; SharedPreferences p;
   void label(String s,int size){TextView t=text(this,s,size);t.setGravity(Gravity.START);t.setPadding(0,dp(this,10),0,dp(this,8));root.addView(t);}
@@ -45,11 +32,10 @@ public class Premium {
   void toggle(String key,String label){Switch sw=new Switch(this);sw.setText(label);sw.setChecked(p.getBoolean(key,false));root.addView(sw);sw.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(key,on).apply());}
   public void onCreate(Bundle state){super.onCreate(state);p=prefs(this);ScrollView scroll=new ScrollView(this);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(this,24),dp(this,20),dp(this,24),dp(this,32));root.setBackgroundColor(0xff111318);scroll.addView(root);setContentView(scroll);
    scroll.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(in.left,in.top,in.right,in.bottom);}return i;});scroll.requestApplyInsets();
-   label("Galaxy tools",30);label("V8 • Independent premium controls",16);
+   label("Galaxy tools",30);label("V8.1 • Privacy-friendly premium controls",16);
    toggle("now","Now Bar • music and charging");toggle("edge","Edge Panel • swipe shortcut");toggle("charge","Charging animation");
    button("Choose Edge Panel apps",()->choose());button("Allow appear on top",()->startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));
-   button("Allow music access (notification access)",()->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-   label("Music metadata stays on your device. No notification messages are collected.",14);
+   label("No notification access is requested. Only generic audio activity and charging status are shown.",14);
    button("Start / apply premium tools",()->{if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Allow appear on top first",Toast.LENGTH_LONG).show();return;}if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},8);startForegroundService(new Intent(this,Overlay.class));Toast.makeText(this,"Premium tools started",Toast.LENGTH_SHORT).show();});
    button("Stop premium tools",()->stopService(new Intent(this,Overlay.class)));
    button("Preview charging animation",()->{if(Settings.canDrawOverlays(this)){startForegroundService(new Intent(this,Overlay.class).setAction("PREVIEW"));}else Toast.makeText(this,"Allow appear on top first",Toast.LENGTH_SHORT).show();});
@@ -78,8 +64,8 @@ public class Premium {
   void clear(){remove(handle);handle=null;closePanel();remove(bar);bar=null;lastBar="";removeAnimation();}
   void refresh(){int b=battery(this);if(b!=lastBattery){lastBattery=b;Widget.refresh(this);}if(!Settings.canDrawOverlays(this)||!unlocked(this)){clear();return;}
    if(p.getBoolean("edge",false)){if(handle==null)showHandle();}else{remove(handle);handle=null;closePanel();}
-   MediaController m=p.getBoolean("now",false)?media(this):null;String value="";if(p.getBoolean("now",false)){if(m!=null)value=(playing(m)?"▶  ":"Ⅱ  ")+track(m);else if(charging(this))value="⚡  Charging · "+batteryText(this);}
-   if(!value.equals(lastBar)||(!value.isEmpty()&&bar==null)){remove(bar);bar=null;lastBar=value;if(!value.isEmpty())showBar(value,m);}
+   String value="";if(p.getBoolean("now",false)){if(charging(this))value="⚡  Charging · "+batteryText(this);else if(musicActive(this))value="♫  Music playing";}
+   if(!value.equals(lastBar)||(!value.isEmpty()&&bar==null)){remove(bar);bar=null;lastBar=value;if(!value.isEmpty())showBar(value);}
   }
   void showHandle(){View v=new View(this);v.setBackground(bg(this,0xaa9ab7df,8));v.setContentDescription("Open Edge Panel");final float[] x={0};v.setOnTouchListener((w,e)->{if(e.getAction()==MotionEvent.ACTION_DOWN){x[0]=e.getRawX();return true;}if(e.getAction()==MotionEvent.ACTION_UP){if(panel!=null)closePanel();else showPanel();return true;}return true;});WindowManager.LayoutParams lp=params(dp(this,13),dp(this,92),Gravity.RIGHT|Gravity.CENTER_VERTICAL,0);lp.x=dp(this,2);if(add(v,lp))handle=v;}
   void showPanel(){if(!unlocked(this))return;closePanel();LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(dp(this,12),dp(this,12),dp(this,12),dp(this,12));box.setBackground(bg(this,0xff20252e,24));TextView heading=text(this,"EDGE PANEL   ×",15);heading.setPadding(0,dp(this,8),0,dp(this,14));box.addView(heading);heading.setOnClickListener(v->closePanel());
@@ -88,7 +74,7 @@ public class Premium {
    if(count==0){TextView t=text(this,"Choose apps",15);list.addView(t);t.setOnClickListener(v->{closePanel();openSettings();});}WindowManager.LayoutParams lp=params(dp(this,132),dp(this,350),Gravity.RIGHT|Gravity.CENTER_VERTICAL,0);lp.x=dp(this,18);if(add(box,lp))panel=box;
   }
   void openSettings(){try{startActivity(new Intent(this,Screen.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException ignored){}}
-  void showBar(String value,MediaController m){TextView t=text(this,value,14);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);t.setPadding(dp(this,18),0,dp(this,18),0);t.setBackground(bg(this,0xf0222933,30));t.setOnClickListener(v->{if(!unlocked(this))return;MediaController now=media(this);if(now==null){openSettings();return;}try{if(playing(now))now.getTransportControls().pause();else now.getTransportControls().play();}catch(RuntimeException ignored){}h.postDelayed(()->refresh(),300);});WindowManager.LayoutParams lp=params(Math.min(dp(this,300),getResources().getDisplayMetrics().widthPixels-dp(this,40)),dp(this,46),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0);lp.y=dp(this,38);if(add(t,lp))bar=t;}
+  void showBar(String value){TextView t=text(this,value,14);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);t.setPadding(dp(this,18),0,dp(this,18),0);t.setBackground(bg(this,0xf0222933,30));t.setOnClickListener(v->{if(unlocked(this))openSettings();});WindowManager.LayoutParams lp=params(Math.min(dp(this,300),getResources().getDisplayMetrics().widthPixels-dp(this,40)),dp(this,46),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0);lp.y=dp(this,38);if(add(t,lp))bar=t;}
   void animate(){removeAnimation();ChargeView v=new ChargeView(this);WindowManager.LayoutParams lp=params(dp(this,220),dp(this,220),Gravity.CENTER,WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);if(add(v,lp)){animation=v;h.postDelayed(()->{if(animation==v)removeAnimation();},2200);}}
   public void onDestroy(){h.removeCallbacksAndMessages(null);clear();if(registered)unregisterReceiver(receiver);super.onDestroy();}
   public IBinder onBind(Intent i){return null;}
