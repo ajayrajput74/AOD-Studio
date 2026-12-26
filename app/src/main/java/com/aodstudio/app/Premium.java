@@ -15,6 +15,7 @@ import java.util.*;
 
 public class Premium {
  static SharedPreferences prefs(Context c){return c.getSharedPreferences("premium",0);}
+ static int islandOffset(SharedPreferences p){int old=p.getInt("islandFine",0);return Math.max(0,Math.min(36,p.getInt("islandOffsetV86",old<0?4:old)));}
  static int dp(Context c,float n){return Math.round(n*c.getResources().getDisplayMetrics().density);}
  static GradientDrawable bg(Context c,int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(c,radius));return d;}
  static int battery(Context c){return c.getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);}
@@ -36,11 +37,12 @@ public class Premium {
   void toggle(String key,String label){Switch sw=new Switch(this);sw.setText(label);sw.setChecked(p.getBoolean(key,false));sw.setPadding(dp(this,16),dp(this,13),dp(this,16),dp(this,13));sw.setTextColor(0xfff0f2f6);sw.setBackground(bg(this,0xff1d232d,18));addCard(sw);sw.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(key,on).apply());}
   public void onCreate(Bundle state){super.onCreate(state);p=prefs(this);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(0xff111318);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(this,24),dp(this,20),dp(this,24),dp(this,32));root.setBackgroundColor(0xff111318);scroll.addView(root);setContentView(scroll);
    scroll.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(in.left,in.top,in.right,in.bottom);}return i;});scroll.requestApplyInsets();
-   label("Galaxy tools",32);label("V8.5  •  Camera alignment",16);
+   label("Galaxy tools",32);label("V8.6  •  Precise alignment",16);
    section("LIVE STATUS");toggle("now","Live status");choice("liveStyle","Live status style",new String[]{"Dynamic Island","Now Bar"},0);choice("barPos","Now Bar position",new String[]{"Top","Middle","Bottom"},0);choice("barSize","Live status size",new String[]{"Compact","Regular"},0);
    choice("islandAlign","Island alignment",new String[]{"Camera line (experimental)","Below status bar"},0);
    choice("islandProfile","Island size",new String[]{"Micro","Compact","Regular"},1);
-   label("Vertical fine tuning",14);TextView offset=text(this,"",14);addCard(offset);SeekBar adjust=new SeekBar(this);adjust.setMax(48);adjust.setProgress(Math.max(0,Math.min(48,p.getInt("islandFine",0)+12)));offset.setText(p.getInt("islandFine",0)+" dp");addCard(adjust);adjust.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int v,boolean user){offset.setText((v-12)+" dp");if(user)p.edit().putInt("islandFine",v-12).apply();}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});
+   label("Vertical fine tuning • distance downward from camera baseline",14);TextView offset=text(this,"",14);addCard(offset);SeekBar adjust=new SeekBar(this);adjust.setMax(36);adjust.setProgress(islandOffset(p));offset.setText(islandOffset(p)+" dp");addCard(adjust);adjust.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int v,boolean user){offset.setText(v+" dp");if(user)p.edit().putInt("islandOffsetV86",v).apply();}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){if(p.getBoolean("running",false)&&Settings.canDrawOverlays(Screen.this))startForegroundService(new Intent(Screen.this,Overlay.class).setAction("ALIGN"));}});
+   label("0 = highest allowed position; increase to move down. Changes apply on slider release while tools are running.",13);
    button("Apply alignment / restart tools",()->{if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Allow appear on top first",Toast.LENGTH_SHORT).show();return;}p.edit().putBoolean("running",true).apply();startForegroundService(new Intent(this,Overlay.class).setAction("APPLY"));});
    label("Camera alignment depends on the phone's system bar. If clipped or not tappable, choose Below status bar.",13);toggle("islandIdle","Show tiny Island when idle");label("Live events shrink after 3 seconds. Idle stays hidden unless tiny Island is enabled. Tap to expand; auto collapse after 5.5 seconds.",14);
    section("EDGE PANEL");toggle("edge","Edge Panel");choice("edgeSide","Handle side",new String[]{"Right","Left"},0);choice("edgeSize","Handle size",new String[]{"Small","Regular","Large"},0);choice("edgeOpacity","Panel appearance",new String[]{"Solid","Soft translucent"},0);button("Choose Edge Panel apps",()->choose());
@@ -65,6 +67,7 @@ public class Premium {
    NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("premium","Premium tools",NotificationManager.IMPORTANCE_LOW));
    PendingIntent open=PendingIntent.getActivity(this,31,new Intent(this,Screen.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);PendingIntent stop=PendingIntent.getService(this,32,new Intent(this,Overlay.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
    startForeground(31,new Notification.Builder(this,"premium").setSmallIcon(android.R.drawable.ic_menu_preferences).setContentTitle("Galaxy tools").setContentText("Premium overlays enabled").setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"Stop",stop).setOngoing(true).build());
+   if(i!=null&&"ALIGN".equals(i.getAction())&&islandParams!=null&&bar!=null&&unlocked(this)){resizeIsland();return START_STICKY;}
    h.removeCallbacks(tick);clear();h.post(tick);if(i!=null&&"PREVIEW".equals(i.getAction())&&unlocked(this)){animate();if(!p.getBoolean("running",false))h.postDelayed(()->{if(!p.getBoolean("running",false))stopSelf();},2700);}return p.getBoolean("running",false)?START_STICKY:START_NOT_STICKY;
   }
   WindowManager.LayoutParams params(int width,int height,int gravity,int extra){WindowManager.LayoutParams w=new WindowManager.LayoutParams(width,height,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|extra,PixelFormat.TRANSLUCENT);w.gravity=gravity;return w;}
@@ -104,7 +107,7 @@ public class Premium {
     cameraAligned=true;cameraGap=Math.max(dp(this,20),top.width()+dp(this,8));cameraX=top.centerX()-screen.width()/2;cameraY=top.centerY();
    }catch(RuntimeException ignored){}
   }
-  int fine(){return Math.max(-12,Math.min(36,p.getInt("islandFine",0)));}
+  int fine(){return islandOffset(p);}
   int profile(){return Math.max(0,Math.min(2,p.getInt("islandProfile",1)));}
   int headerHeight(){return new int[]{24,28,32}[profile()];}
   int headerWidth(){
@@ -115,8 +118,8 @@ public class Premium {
   int islandWidth(boolean expanded){return expanded?Math.min(dp(this,270),getResources().getDisplayMetrics().widthPixels-dp(this,32)):headerWidth();}
   void placeIsland(WindowManager.LayoutParams lp){
    lp.x=cameraAligned?cameraX:0;
-   if(cameraAligned&&Build.VERSION.SDK_INT>=30){lp.flags|=WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;lp.setFitInsetsTypes(0);lp.y=Math.max(0,cameraY-dp(this,headerHeight())/2+dp(this,fine()));}
-   else{lp.flags&=~WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;if(Build.VERSION.SDK_INT>=30){lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;lp.setFitInsetsTypes(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());}lp.y=dp(this,Math.max(0,4+fine()));}
+   if(cameraAligned&&Build.VERSION.SDK_INT>=30){lp.flags|=WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;lp.setFitInsetsTypes(0);lp.y=Math.max(0,cameraY-dp(this,headerHeight())/2)+dp(this,fine());}
+   else{lp.flags&=~WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;if(Build.VERSION.SDK_INT>=30){lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;lp.setFitInsetsTypes(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());}lp.y=dp(this,4+fine());}
   }
   void updateIslandLabel(){
    if(islandMain==null)return;
@@ -127,7 +130,7 @@ public class Premium {
    findCamera();
    LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
    islandHeader=new LinearLayout(this);islandHeader.setGravity(Gravity.CENTER);islandHeader.setPadding(dp(this,4),0,dp(this,4),0);
-   GradientDrawable surface=bg(this,0xff090b0f,24);surface.setStroke(dp(this,1),0xff303743);islandHeader.setBackground(surface);
+   GradientDrawable surface=bg(this,0xff000000,24);islandHeader.setBackground(surface);
    islandMain=text(this,value,12);islandMain.setSingleLine(true);islandMain.setEllipsize(android.text.TextUtils.TruncateAt.END);islandHeader.addView(islandMain,new LinearLayout.LayoutParams(0,-1,1));
    islandGap=new View(this);islandHeader.addView(islandGap,new LinearLayout.LayoutParams(cameraGap,1));
    islandRight=text(this,"",11);islandRight.setSingleLine(true);islandHeader.addView(islandRight,new LinearLayout.LayoutParams(0,-1,1));
