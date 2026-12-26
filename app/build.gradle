@@ -1,4 +1,4 @@
 plugins { id 'com.android.application' }
 android { namespace 'com.aodstudio.app'; compileSdk 35
- defaultConfig { applicationId 'com.aodstudio.app'; minSdk 26; targetSdk 35; versionCode 25; versionName '8.7' }
+ defaultConfig { applicationId 'com.aodstudio.app'; minSdk 26; targetSdk 35; versionCode 26; versionName '9.0' }
 }
