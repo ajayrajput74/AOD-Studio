@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical" android:padding="16dp" android:background="@drawable/premium_widget_bg">
+ <TextClock android:id="@+id/widget_clock" android:layout_width="match_parent" android:layout_height="wrap_content" android:format12Hour="h:mm a" android:format24Hour="HH:mm" android:textColor="#F2F5FA" android:textSize="32sp" android:fontFamily="sans-serif-medium" />
+ <TextClock android:layout_width="match_parent" android:layout_height="wrap_content" android:format12Hour="EEE, d MMM" android:format24Hour="EEE, d MMM" android:textColor="#A9B8CB" android:textSize="14sp" />
+ <TextView android:id="@+id/widget_battery" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#8CE8BC" android:textSize="14sp" android:paddingTop="5dp" android:text="Battery --" />
+</LinearLayout>
