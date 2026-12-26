@@ -3,6 +3,7 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
+import android.hardware.*;
 import android.os.*;
 import android.service.wallpaper.WallpaperService;
 import android.view.*;
@@ -16,34 +17,54 @@ public class GalaxyWallpaper extends WallpaperService {
  static java.io.File imported(Context c){return new java.io.File(c.getFilesDir(),"wallpaper_import.jpg");}
  static long interval(SharedPreferences p){return p.getBoolean("smooth",false)?34:67;}
  public Engine onCreateEngine(){return new LiveEngine();}
- class LiveEngine extends Engine {
+ class LiveEngine extends Engine implements SensorEventListener {
   final Handler handler=new Handler(Looper.getMainLooper()); final Renderer renderer=new Renderer();
-  SharedPreferences p;boolean visible,ready;float phase,offset,touchX=.5f,touchY=.5f,impulse;long last,lastTap;
+  SharedPreferences p;boolean visible,ready;float phase,offset,touchX=.5f,touchY=.5f,impulse;long last,lastTap;float tiltX,tiltY,reveal;SensorManager sensors;Sensor tiltSensor;boolean sensorOn,receiverOn,screenOn=true;PowerManager power;
+  final BroadcastReceiver screenEvents=new BroadcastReceiver(){public void onReceive(Context c,Intent i){screenOn=!Intent.ACTION_SCREEN_OFF.equals(i.getAction());handler.removeCallbacks(frame);last=0;if(screenOn&&visible&&ready){reveal=p.getBoolean("reveal",true)?1f:0f;render(true);}else syncSensor();}};
   final Runnable frame=()->render(true);
-  public void onCreate(SurfaceHolder holder){super.onCreate(holder);p=prefs(GalaxyWallpaper.this);setTouchEventsEnabled(true);setOffsetNotificationsEnabled(true);}
-  public void onVisibilityChanged(boolean v){visible=v;handler.removeCallbacks(frame);last=0;if(v&&ready)render(true);}
+  public void onCreate(SurfaceHolder holder){super.onCreate(holder);p=prefs(GalaxyWallpaper.this);setTouchEventsEnabled(true);setOffsetNotificationsEnabled(true);power=getSystemService(PowerManager.class);screenOn=power==null||power.isInteractive();sensors=getSystemService(SensorManager.class);if(sensors!=null){tiltSensor=sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);if(tiltSensor==null)tiltSensor=sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);}IntentFilter f=new IntentFilter(Intent.ACTION_SCREEN_ON);f.addAction(Intent.ACTION_SCREEN_OFF);if(Build.VERSION.SDK_INT>=33)registerReceiver(screenEvents,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screenEvents,f);receiverOn=true;}
+  void syncSensor(){boolean want=visible&&ready&&screenOn&&p!=null&&p.getBoolean("tilt",true)&&tiltSensor!=null;if(want&&!sensorOn)sensorOn=sensors.registerListener(this,tiltSensor,SensorManager.SENSOR_DELAY_UI);else if(!want&&sensorOn){sensors.unregisterListener(this);sensorOn=false;tiltX=tiltY=0;}}
+  public void onSensorChanged(SensorEvent event){if(!sensorOn)return;float x=Math.max(-1f,Math.min(1f,event.values[0]/7f)),y=Math.max(-1f,Math.min(1f,event.values[1]/9f));tiltX+=.12f*(x-tiltX);tiltY+=.12f*(y-tiltY);}
+  public void onAccuracyChanged(Sensor sensor,int accuracy){}
+  public void onVisibilityChanged(boolean v){visible=v;handler.removeCallbacks(frame);last=0;syncSensor();if(v&&ready&&screenOn){reveal=p.getBoolean("reveal",true)?1f:0f;render(true);}}
   public void onSurfaceCreated(SurfaceHolder holder){super.onSurfaceCreated(holder);ready=true;last=0;}
   public void onSurfaceChanged(SurfaceHolder holder,int format,int width,int height){super.onSurfaceChanged(holder,format,width,height);ready=true;render(visible);}
   public void onSurfaceRedrawNeeded(SurfaceHolder holder){super.onSurfaceRedrawNeeded(holder);if(ready)render(visible);}
-  public void onSurfaceDestroyed(SurfaceHolder holder){ready=false;handler.removeCallbacks(frame);super.onSurfaceDestroyed(holder);}
-  public void onDestroy(){ready=false;visible=false;handler.removeCallbacksAndMessages(null);renderer.release();super.onDestroy();}
+  public void onSurfaceDestroyed(SurfaceHolder holder){ready=false;handler.removeCallbacks(frame);syncSensor();super.onSurfaceDestroyed(holder);}
+  public void onDestroy(){ready=false;visible=false;handler.removeCallbacksAndMessages(null);syncSensor();if(receiverOn){unregisterReceiver(screenEvents);receiverOn=false;}renderer.release();super.onDestroy();}
   public void onOffsetsChanged(float x,float y,float xs,float ys,int xp,int yp){offset=(x-.5f)*.15f;}
-  void tap(float x,float y,String source){if(p==null||!p.getBoolean("touch",true)||!ready)return;Rect bounds=getSurfaceHolder().getSurfaceFrame();touchX=Math.max(0,Math.min(1,x/Math.max(1,bounds.width())));touchY=Math.max(0,Math.min(1,y/Math.max(1,bounds.height())));impulse=1;long now=SystemClock.uptimeMillis();if(now-lastTap>140){lastTap=now;if(!isPreview())p.edit().putLong("lastLiveTouch",System.currentTimeMillis()).putString("touchSource",source).apply();}if(visible)render(true);}
+  void tap(float x,float y,String source){if(p==null||!p.getBoolean("touch",true)||!ready)return;Rect bounds=getSurfaceHolder().getSurfaceFrame();touchX=Math.max(0,Math.min(1,x/Math.max(1,bounds.width())));touchY=Math.max(0,Math.min(1,y/Math.max(1,bounds.height())));impulse=1;long now=SystemClock.uptimeMillis();if(now-lastTap>140){lastTap=now;if(!isPreview())p.edit().putLong("lastLiveTouch",System.currentTimeMillis()).putString("touchSource",source).apply();}if(visible&&screenOn)render(true);}
   public void onTouchEvent(MotionEvent e){int a=e.getActionMasked();if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_UP)tap(e.getX(),e.getY(),"Raw touch");super.onTouchEvent(e);}
   public Bundle onCommand(String action,int x,int y,int z,Bundle extras,boolean resultRequested){if(WallpaperManager.COMMAND_TAP.equals(action)||WallpaperManager.COMMAND_SECONDARY_TAP.equals(action))tap(x,y,"Launcher tap");return super.onCommand(action,x,y,z,extras,resultRequested);}
-  void render(boolean repeat){handler.removeCallbacks(frame);if(!ready||p==null)return;long now=SystemClock.uptimeMillis();if(last!=0&&visible)phase+=Math.min(100,now-last)*.001f*speed(p);last=now;Canvas c=null;SurfaceHolder holder=getSurfaceHolder();
-   try{if(holder.getSurface().isValid()){try{c=holder.lockHardwareCanvas();}catch(RuntimeException e){c=holder.lockCanvas();}if(c!=null){renderer.loadImport(GalaxyWallpaper.this,p);renderer.draw(c,c.getWidth(),c.getHeight(),theme(p),phase,offset,touchX,touchY,impulse,p.getBoolean("dark",true));}}}
+  void render(boolean repeat){handler.removeCallbacks(frame);if(!ready||p==null)return;syncSensor();if(!screenOn)return;long now=SystemClock.uptimeMillis();float dt=last==0?0:Math.min(100,now-last)*.001f;if(visible)phase+=dt*speed(p);last=now;Canvas c=null;SurfaceHolder holder=getSurfaceHolder();
+   try{if(holder.getSurface().isValid()){try{c=holder.lockHardwareCanvas();}catch(RuntimeException e){c=holder.lockCanvas();}if(c!=null){renderer.loadImport(GalaxyWallpaper.this,p);renderer.configure(p,tiltX,tiltY,reveal);renderer.draw(c,c.getWidth(),c.getHeight(),theme(p),phase,offset,touchX,touchY,impulse,p.getBoolean("dark",true));}}}
    catch(RuntimeException e){android.util.Log.w("GalaxyWallpaper","Frame unavailable",e);}finally{if(c!=null)try{holder.unlockCanvasAndPost(c);}catch(RuntimeException ignored){}}
-   impulse*=p.getBoolean("smooth",false)?.976f:.953f;if(repeat&&visible&&ready)handler.postDelayed(frame,interval(p));
+   impulse=Math.max(0,impulse-dt*.65f);reveal=Math.max(0,reveal-dt*1.7f);if(repeat&&visible&&ready&&screenOn)handler.postDelayed(frame,interval(p));
   }
  }
  static class Renderer {
-  final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG|Paint.FILTER_BITMAP_FLAG);final Path path=new Path();Bitmap photo;long revision=Long.MIN_VALUE;
-  void release(){if(photo!=null){photo.recycle();photo=null;}revision=Long.MIN_VALUE;}
-  void loadImport(Context c,SharedPreferences prefs){if(theme(prefs)!=5){if(photo!=null)release();return;}long next=prefs.getLong("importRevision",0);if(revision==next)return;release();revision=next;photo=BitmapFactory.decodeFile(imported(c).getAbsolutePath());}
+  final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.DITHER_FLAG|Paint.FILTER_BITMAP_FLAG);final Path path=new Path();Bitmap photo,frameBuffer;long revision=Long.MIN_VALUE;float tiltX,tiltY,reveal,strength=.85f;int effect=0;final int meshX=28,meshY=40;final float[] mesh=new float[(meshX+1)*(meshY+1)*2];
+  void configure(SharedPreferences prefs,float x,float y,float r){tiltX=prefs.getBoolean("tilt",true)?x:0;tiltY=prefs.getBoolean("tilt",true)?y:0;reveal=prefs.getBoolean("reveal",true)?r:0;strength=new float[]{.48f,.85f,1.2f}[Math.max(0,Math.min(2,prefs.getInt("touchStrength",1)))];effect=Math.max(0,Math.min(2,prefs.getInt("touchEffect",0)));}
+  void releasePhoto(){if(photo!=null){photo.recycle();photo=null;}revision=Long.MIN_VALUE;}
+  void release(){releasePhoto();if(frameBuffer!=null){frameBuffer.recycle();frameBuffer=null;}}
+  void loadImport(Context c,SharedPreferences prefs){if(theme(prefs)!=5){if(photo!=null)releasePhoto();return;}long next=prefs.getLong("importRevision",0);if(revision==next)return;releasePhoto();revision=next;photo=BitmapFactory.decodeFile(imported(c).getAbsolutePath());}
   final int[][] tones={{0xff121820,0xff6c8295,0xffd3dce2,0xff293a4e},{0xff07152c,0xff1456aa,0xff8bd6ff,0xff373680},{0xff080e19,0xff185e63,0xffb0f6db,0xff143842},{0xff100b28,0xff5836a0,0xff9cd8f5,0xffb74790}};
   void fill(Canvas c,Shader s,float l,float t,float r,float b){p.setShader(s);p.setStyle(Paint.Style.FILL);c.drawRect(l,t,r,b,p);p.setShader(null);}
   void draw(Canvas c,int width,int height,int style,float phase,float offset,float tx,float ty,float pulse,boolean dark){
+   if(width<1||height<1)return;float zoom=1f+.065f*(Math.abs(tiltX)+Math.abs(tiltY))+.075f*reveal;
+   c.save();c.clipRect(0,0,width,height);c.translate(tiltX*width*.022f,tiltY*height*.018f);c.scale(zoom,zoom,width*.5f,height*.5f);
+   boolean glass=effect==0&&pulse>.015f;
+   if(glass){int bw=Math.min(width,480),bh=Math.max(1,Math.round(height*(float)bw/width));if(bh>1100){bw=Math.max(1,Math.round(bw*1100f/bh));bh=1100;}
+    if(frameBuffer==null||frameBuffer.getWidth()!=bw||frameBuffer.getHeight()!=bh){if(frameBuffer!=null)frameBuffer.recycle();frameBuffer=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);}
+    drawScene(new Canvas(frameBuffer),bw,bh,style,phase,offset,tx,ty,0,dark);
+    float cx=tx*bw,cy=ty*bh,progress=1-pulse,wave=bw*(.08f+progress*.78f),band=bw*.22f,amplitude=bw*.045f*strength*pulse;int k=0;
+    for(int j=0;j<=meshY;j++)for(int i=0;i<=meshX;i++){float x=bw*i/(float)meshX,y=bh*j/(float)meshY,dx=x-cx,dy=y-cy,dist=(float)Math.sqrt(dx*dx+dy*dy);float d=(dist-wave)/Math.max(1,band);float edge=(float)(Math.sin(Math.PI*i/meshX)*Math.sin(Math.PI*j/meshY));float shift=amplitude*(float)(Math.exp(-d*d*1.9)*Math.sin(d*3.8))*edge;mesh[k++]=x+(dist>1?dx/dist*shift:0);mesh[k++]=y+(dist>1?dy/dist*shift:0);}
+    c.save();c.scale(width/(float)bw,height/(float)bh);p.setShader(null);p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);p.setAlpha(255);try{c.drawBitmapMesh(frameBuffer,meshX,meshY,mesh,0,null,0,p);}catch(RuntimeException e){c.drawBitmap(frameBuffer,0,0,p);}c.restore();
+   }else drawScene(c,width,height,style,phase,offset,tx,ty,effect==2?pulse:0,dark);
+   c.restore();
+   if(pulse>.015f&&effect!=2){float x=tx*width,y=ty*height,r=width*(.14f+.28f*(1-pulse));p.setStyle(Paint.Style.FILL);p.setShader(new RadialGradient(x,y,Math.max(1,r),new int[]{(Math.min(88,(int)(pulse*75*strength))<<24)|0xc4edff,0x00c4edff},null,Shader.TileMode.CLAMP));c.drawRect(0,0,width,height,p);p.setShader(null);}
+  }
+  void drawScene(Canvas c,int width,int height,int style,float phase,float offset,float tx,float ty,float pulse,boolean dark){
    if(width<1||height<1)return;float w=width,h=height;int[] a=tones[Math.min(style,3)];float drift=(float)Math.sin(phase*.48)*.10f+offset;
    c.save();c.clipRect(0,0,w,h);c.drawColor(dark?0xff060910:0xff18283f);
    fill(c,new LinearGradient(0,0,w,h,new int[]{dark?0xff05070e:0xff34445b,a[0],a[3]},null,Shader.TileMode.CLAMP),0,0,w,h);
@@ -83,9 +104,9 @@ public class GalaxyWallpaper extends WallpaperService {
   void toggle(LinearLayout l,String key,String label,boolean def){Switch sw=new Switch(this);sw.setText(label);sw.setChecked(p.getBoolean(key,def));l.addView(sw);sw.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(key,on).apply());}
   public void onCreate(Bundle state){super.onCreate(state);p=prefs(this);ScrollView sc=new ScrollView(this);sc.setFillViewport(true);sc.setBackgroundColor(0xff111318);LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(20),dp(16),dp(20),dp(26));sc.addView(root);setContentView(sc);
    sc.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(in.left,in.top,in.right,in.bottom);}return i;});sc.requestApplyInsets();
-   title(root,"Galaxy Wallpaper",30);title(root,"S-Series live collection · V9.1",15);
+   title(root,"Galaxy Wallpaper",30);title(root,"S-Series liquid glass · V9.2",15);
    preview=new Preview();LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(320));root.addView(preview,lp);
-   choice(root,"Wallpaper design","theme",NAMES,0);choice(root,"Animation speed","speed",new String[]{"Slow","Balanced","Fast"},1);toggle(root,"dark","Deep dark finish",true);toggle(root,"touch","Touch ripple + depth response",true);button(root,"Import original S-Series wallpaper image",()->pickImage());toggle(root,"smooth","Smooth 30 FPS (more power)",false);
+   choice(root,"Wallpaper design","theme",NAMES,0);choice(root,"Animation speed","speed",new String[]{"Slow","Balanced","Fast"},1);toggle(root,"dark","Deep dark finish",true);toggle(root,"touch","Interactive touch response",true);choice(root,"Touch effect","touchEffect",new String[]{"Liquid glass distortion","Soft light","Classic ripple"},0);choice(root,"Touch intensity","touchStrength",new String[]{"Subtle","Balanced","Strong"},1);toggle(root,"tilt","Motion sensor parallax",true);toggle(root,"reveal","Smooth reveal on wake / return",true);button(root,"Import original S-Series wallpaper image",()->pickImage());toggle(root,"smooth","Smooth 30 FPS (more power)",false);
    status=Premium.text(this,"",13);status.setGravity(Gravity.START);root.addView(status);button(root,"Check M07 compatibility / touch diagnostics",()->check());button(root,"Reset touch diagnostic",()->{p.edit().remove("lastLiveTouch").remove("touchSource").apply();check();});button(root,"Set live wallpaper",()->applyLive());button(root,"Use still wallpaper instead",()->new AlertDialog.Builder(this).setTitle("Apply still wallpaper?").setMessage("This replaces your current home screen wallpaper with a non-animated image.").setPositiveButton("Apply",(d,w)->applyStill()).setNegativeButton("Cancel",null).show());check();
   }
   void pickImage(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");try{startActivityForResult(i,81);}catch(RuntimeException e){status.setText("Image picker unavailable.");}}
@@ -96,6 +117,6 @@ public class GalaxyWallpaper extends WallpaperService {
   protected void onResume(){super.onResume();resumed=true;if(preview!=null)preview.invalidate();}
   protected void onPause(){resumed=false;super.onPause();}
   protected void onDestroy(){if(preview!=null)preview.renderer.release();super.onDestroy();}
-  class Preview extends View{final Renderer renderer=new Renderer();float phase,tx=.5f,ty=.5f,pulse;long last;Preview(){super(Studio.this);setBackgroundColor(Color.BLACK);}protected void onDraw(Canvas c){long now=SystemClock.uptimeMillis();if(last!=0&&resumed)phase+=Math.min(100,now-last)*.001f*speed(p);last=now;renderer.loadImport(Studio.this,p);renderer.draw(c,getWidth(),getHeight(),theme(p),phase,0,tx,ty,pulse,p.getBoolean("dark",true));pulse*=p.getBoolean("smooth",false)?.976f:.953f;if(resumed)postInvalidateDelayed(interval(p));}public boolean onTouchEvent(MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN&&p.getBoolean("touch",true)){tx=e.getX()/Math.max(1,getWidth());ty=e.getY()/Math.max(1,getHeight());pulse=1;invalidate();}return true;}}
+  class Preview extends View{final Renderer renderer=new Renderer();float phase,tx=.5f,ty=.5f,pulse;long last;Preview(){super(Studio.this);setBackgroundColor(Color.BLACK);}protected void onDraw(Canvas c){long now=SystemClock.uptimeMillis();if(last!=0&&resumed)phase+=Math.min(100,now-last)*.001f*speed(p);last=now;renderer.loadImport(Studio.this,p);renderer.configure(p,0,0,0);renderer.draw(c,getWidth(),getHeight(),theme(p),phase,0,tx,ty,pulse,p.getBoolean("dark",true));pulse=Math.max(0,pulse-(p.getBoolean("smooth",false)?.022f:.044f));if(resumed)postInvalidateDelayed(interval(p));}public boolean onTouchEvent(MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN&&p.getBoolean("touch",true)){tx=e.getX()/Math.max(1,getWidth());ty=e.getY()/Math.max(1,getHeight());pulse=1;invalidate();}return true;}}
  }
 }
