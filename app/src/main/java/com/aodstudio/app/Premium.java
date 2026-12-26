@@ -36,8 +36,9 @@ public class Premium {
   void toggle(String key,String label){Switch sw=new Switch(this);sw.setText(label);sw.setChecked(p.getBoolean(key,false));sw.setPadding(dp(this,16),dp(this,13),dp(this,16),dp(this,13));sw.setTextColor(0xfff0f2f6);sw.setBackground(bg(this,0xff1d232d,18));addCard(sw);sw.setOnCheckedChangeListener((v,on)->p.edit().putBoolean(key,on).apply());}
   public void onCreate(Bundle state){super.onCreate(state);p=prefs(this);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(0xff111318);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(this,24),dp(this,20),dp(this,24),dp(this,32));root.setBackgroundColor(0xff111318);scroll.addView(root);setContentView(scroll);
    scroll.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets in=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(in.left,in.top,in.right,in.bottom);}return i;});scroll.requestApplyInsets();
-   label("Galaxy tools",32);label("V8.2  •  Make it yours",16);
-   section("LIVE STATUS");toggle("now","Now Bar");choice("barPos","Now Bar position",new String[]{"Top","Middle","Bottom"},0);choice("barSize","Now Bar size",new String[]{"Compact","Regular"},0);
+   label("Galaxy tools",32);label("V8.3  •  Dynamic Island",16);
+   section("LIVE STATUS");toggle("now","Live status");choice("liveStyle","Live status style",new String[]{"Dynamic Island","Now Bar"},0);choice("barPos","Now Bar position",new String[]{"Top","Middle","Bottom"},0);choice("barSize","Live status size",new String[]{"Compact","Regular"},0);
+   choice("islandOffset","Island vertical offset",new String[]{"Near top","Lower","Extra clearance"},0);toggle("islandIdle","Keep Island visible when idle");label("Tap Island to expand battery, audio status and next alarm. No access to notification messages.",14);
    section("EDGE PANEL");toggle("edge","Edge Panel");choice("edgeSide","Handle side",new String[]{"Right","Left"},0);choice("edgeSize","Handle size",new String[]{"Small","Regular","Large"},0);choice("edgeOpacity","Panel appearance",new String[]{"Solid","Soft translucent"},0);button("Choose Edge Panel apps",()->choose());
    section("CHARGING");toggle("charge","Charging animation");choice("chargeStyle","Animation color",new String[]{"Mint","Glacier blue","Lavender"},0);
    section("SERVICE");toggle("restore","Restore tools after restart");button("Allow appear on top",()->startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));
@@ -52,7 +53,7 @@ public class Premium {
    new AlertDialog.Builder(this).setTitle("Favorite apps").setMultiChoiceItems(names,checks,(d,i,on)->checks[i]=on).setPositiveButton("Save",(d,w)->{Set<String> set=new HashSet<>();for(int j=0;j<list.size();j++)if(checks[j]){ResolveInfo a=list.get(j);set.add(a.activityInfo.packageName+"/"+a.activityInfo.name);}p.edit().putStringSet("apps",set).apply();}).setNegativeButton("Cancel",null).show();}
  }
  public static class Overlay extends Service {
-  WindowManager wm; Handler h=new Handler(Looper.getMainLooper());View handle,panel,bar,animation;boolean registered;boolean lastPlug;int lastBattery=-1;String lastBar="";SharedPreferences p;
+  WindowManager wm; Handler h=new Handler(Looper.getMainLooper());View handle,panel,bar,animation;boolean registered;boolean lastPlug;int lastBattery=-1;String lastBar="";SharedPreferences p;boolean islandExpanded;TextView islandMain,islandDetail;WindowManager.LayoutParams islandParams;Runnable collapseIsland=()->setIslandExpanded(false);
   BroadcastReceiver receiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){String a=i.getAction();if(Intent.ACTION_SCREEN_OFF.equals(a)){h.removeCallbacks(tick);clear();return;}if(Intent.ACTION_SCREEN_ON.equals(a)||Intent.ACTION_USER_PRESENT.equals(a)){h.removeCallbacks(tick);h.post(tick);}if(Intent.ACTION_POWER_CONNECTED.equals(a)){lastPlug=true;if(p.getBoolean("running",false)&&p.getBoolean("charge",false)&&unlocked(Overlay.this))animate();}if(Intent.ACTION_POWER_DISCONNECTED.equals(a)){lastPlug=false;removeAnimation();}refresh();}};
   Runnable tick=new Runnable(){public void run(){try{refresh();}catch(RuntimeException e){android.util.Log.w("Premium","Refresh",e);}if(unlocked(Overlay.this))h.postDelayed(this,3500);}};
   public void onCreate(){super.onCreate();p=prefs(this);wm=getSystemService(WindowManager.class);lastPlug=charging(this);IntentFilter f=new IntentFilter();f.addAction(Intent.ACTION_SCREEN_OFF);f.addAction(Intent.ACTION_SCREEN_ON);f.addAction(Intent.ACTION_USER_PRESENT);f.addAction(Intent.ACTION_POWER_CONNECTED);f.addAction(Intent.ACTION_POWER_DISCONNECTED);f.addAction(Intent.ACTION_BATTERY_CHANGED);if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(receiver,f);registered=true;}
@@ -67,11 +68,13 @@ public class Premium {
   void remove(View v){if(v!=null)try{wm.removeView(v);}catch(RuntimeException ignored){}}
   void closePanel(){remove(panel);panel=null;}
   void removeAnimation(){remove(animation);animation=null;}
-  void clear(){remove(handle);handle=null;closePanel();remove(bar);bar=null;lastBar="";removeAnimation();}
+  void clear(){remove(handle);handle=null;closePanel();clearBar();removeAnimation();}
+  void clearBar(){h.removeCallbacks(collapseIsland);remove(bar);bar=null;lastBar="";islandExpanded=false;islandMain=null;islandDetail=null;islandParams=null;}
   void refresh(){int b=battery(this);if(b!=lastBattery){lastBattery=b;Widget.refresh(this);}if(!Settings.canDrawOverlays(this)||!unlocked(this)){clear();return;}
    if(p.getBoolean("edge",false)&&p.getBoolean("running",false)){if(handle==null)showHandle();}else{remove(handle);handle=null;closePanel();}
-   String value="";if(p.getBoolean("now",false)&&p.getBoolean("running",false)){if(charging(this))value="⚡  Charging · "+batteryText(this);else if(musicActive(this))value="♫  Music playing";}
-   if(!value.equals(lastBar)||(!value.isEmpty()&&bar==null)){remove(bar);bar=null;lastBar=value;if(!value.isEmpty())showBar(value);}
+   String value="";boolean island=p.getInt("liveStyle",0)==0;
+   if(p.getBoolean("now",false)&&p.getBoolean("running",false)){if(charging(this))value="⚡  Charging · "+batteryText(this);else if(musicActive(this))value="♫  Music playing";else if(island&&p.getBoolean("islandIdle",false))value="Battery · "+batteryText(this);}
+   if(value.isEmpty()){if(bar!=null)clearBar();}else if(bar==null||island!=(islandMain!=null)){clearBar();lastBar=value;if(island)showIsland(value);else showBar(value);}else if(island){lastBar=value;islandMain.setText(value);if(islandExpanded&&islandDetail!=null)islandDetail.setText(islandDetails());}else if(!value.equals(lastBar)){clearBar();lastBar=value;showBar(value);}
   }
   int side(){return p.getInt("edgeSide",0)==1?Gravity.LEFT:Gravity.RIGHT;}
   void showHandle(){View v=new View(this);v.setBackground(bg(this,0xaa9ab7df,8));v.setContentDescription("Open Edge Panel");final float[] x={0};v.setOnTouchListener((w,e)->{if(e.getAction()==MotionEvent.ACTION_DOWN){x[0]=e.getRawX();return true;}if(e.getAction()==MotionEvent.ACTION_UP){if(panel!=null)closePanel();else showPanel();return true;}return true;});WindowManager.LayoutParams lp=params(dp(this,new int[]{7,10,13}[Math.max(0,Math.min(2,p.getInt("edgeSize",0)))]),dp(this,new int[]{62,82,100}[Math.max(0,Math.min(2,p.getInt("edgeSize",0)))]),side()|Gravity.CENTER_VERTICAL,0);lp.x=dp(this,2);if(add(v,lp))handle=v;}
@@ -82,6 +85,28 @@ public class Premium {
   }
   void openSettings(){try{startActivity(new Intent(this,Screen.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}catch(RuntimeException ignored){}}
   void showBar(String value){TextView t=text(this,value,14);t.setSingleLine(true);t.setEllipsize(android.text.TextUtils.TruncateAt.END);t.setPadding(dp(this,18),0,dp(this,18),0);t.setBackground(bg(this,0xf0222933,30));t.setOnClickListener(v->{if(unlocked(this))openSettings();});int pos=p.getInt("barPos",0),size=p.getInt("barSize",0);WindowManager.LayoutParams lp=params(Math.min(dp(this,size==0?170:224),getResources().getDisplayMetrics().widthPixels-dp(this,40)),dp(this,size==0?34:42),(pos==0?Gravity.TOP:pos==1?Gravity.CENTER_VERTICAL:Gravity.BOTTOM)|Gravity.CENTER_HORIZONTAL,0);lp.y=dp(this,pos==0?8:pos==1?0:96);if(add(t,lp))bar=t;}
+  String islandDetails(){
+   String info=(charging(this)?"Charging":"Battery")+"  ·  "+batteryText(this)+"\n"+(musicActive(this)?"Audio active":"No audio playing");
+   try{AlarmManager.AlarmClockInfo a=getSystemService(AlarmManager.class).getNextAlarmClock();if(a!=null)info+="\nNext alarm  ·  "+android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(a.getTriggerTime()));}catch(RuntimeException ignored){}
+   return info;
+  }
+  int islandWidth(boolean expanded){int available=Math.max(dp(this,100),getResources().getDisplayMetrics().widthPixels-dp(this,32));return Math.min(available,dp(this,expanded?286:p.getInt("barSize",0)==0?158:192));}
+  void showIsland(String value){
+   LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setGravity(Gravity.CENTER);card.setPadding(dp(this,10),dp(this,3),dp(this,10),dp(this,3));
+   GradientDrawable surface=bg(this,0xff090b0f,26);surface.setStroke(dp(this,1),0xff38414e);card.setBackground(surface);
+   islandMain=text(this,value,12);islandMain.setSingleLine(true);islandMain.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(islandMain,new LinearLayout.LayoutParams(-1,dp(this,31)));
+   islandDetail=text(this,islandDetails(),13);islandDetail.setTextColor(0xffb9cedf);islandDetail.setLineSpacing(dp(this,3),1f);islandDetail.setVisibility(View.GONE);card.addView(islandDetail,new LinearLayout.LayoutParams(-1,0,1));
+   card.setContentDescription("Dynamic Island. Tap to expand or collapse.");card.setOnClickListener(v->setIslandExpanded(!islandExpanded));card.setOnLongClickListener(v->{openSettings();return true;});
+   islandParams=params(islandWidth(false),dp(this,38),Gravity.TOP|Gravity.CENTER_HORIZONTAL,0);islandParams.y=dp(this,4+Math.max(0,Math.min(2,p.getInt("islandOffset",0)))*14);
+   if(add(card,islandParams)){bar=card;card.setAlpha(0f);card.setScaleX(.88f);card.animate().alpha(1f).scaleX(1f).setDuration(180).start();}else{islandMain=null;islandDetail=null;islandParams=null;}
+  }
+  void setIslandExpanded(boolean expanded){
+   h.removeCallbacks(collapseIsland);if(bar==null||islandParams==null||islandDetail==null||!unlocked(this))return;
+   islandExpanded=expanded;islandDetail.setVisibility(expanded?View.VISIBLE:View.GONE);if(expanded)islandDetail.setText(islandDetails());
+   islandParams.width=islandWidth(expanded);islandParams.height=dp(this,expanded?126:38);
+   try{wm.updateViewLayout(bar,islandParams);}catch(RuntimeException e){clearBar();return;}
+   bar.setAlpha(.65f);bar.animate().alpha(1f).setDuration(160).start();if(expanded)h.postDelayed(collapseIsland,5500);
+  }
   void animate(){removeAnimation();ChargeView v=new ChargeView(this);WindowManager.LayoutParams lp=params(dp(this,220),dp(this,220),Gravity.CENTER,WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);lp.alpha=.78f;if(add(v,lp)){animation=v;v.setAlpha(0f);v.animate().alpha(1f).setDuration(180).start();h.postDelayed(()->{if(animation==v)v.animate().alpha(0f).setDuration(350).withEndAction(()->{if(animation==v)removeAnimation();}).start();},1850);}}
   public void onDestroy(){h.removeCallbacksAndMessages(null);clear();if(registered)unregisterReceiver(receiver);super.onDestroy();}
   public IBinder onBind(Intent i){return null;}
